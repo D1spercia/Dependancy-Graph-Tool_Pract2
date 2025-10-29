@@ -1,0 +1,5 @@
+package_name,requests
+repo_url,https://pypi.org/
+test_mode,False
+output_file,dependencies.png
+max_depth,3
