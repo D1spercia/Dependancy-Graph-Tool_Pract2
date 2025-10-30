@@ -1,6 +1,10 @@
 import csv
 import sys
 import os
+import urllib.request
+import urllib.error
+import json
+from typing import Dict, Any, Optional
 
 # 1. Список ожидаемых параметров
 REQUIRED_PARAMS = {
@@ -63,6 +67,52 @@ def load_config(config_path):
     return config
 
 
+def fetch_direct_dependencies(package_name: str, repo_url: str) -> Optional[Dict[str, str]]:
+    # Извлекает прямые зависимости npm-проекта
+
+    # Формирование url для получения метаданных пакета
+    if not repo_url.endswith('/'):
+        repo_url += '/'
+
+    package_url = f"{repo_url}{package_name}"
+
+    print(f"Попытка извлечь данные по URL: {package_url}")
+
+    try:
+        with urllib.request.urlopen(package_url) as response:
+            if response.status != 200:
+                print(f"Ошибка HTTP: не удалось получить данные для пакета '{package_name}'. Статус: {response.status}", file=sys.stderr)
+                return None
+            
+            data = response.read().decode('utf-8')
+            metadata = json.loads(data)
+
+    except urllib.error.URLError as e:
+        print(f"Ошибка сети/URL при запросе пакета '{package_name}': {e.reason}", file=sys.stderr)
+        return None
+    except json.JSONDecodeError:
+        print(f"Ошибка: Некорректный JSON-ответ.", file=sys.stderr)
+        return None
+    except Exception as e:
+        print(f"Произошла непредвиденная ошибка при запросе данных: {e}", file=sys.stderr)
+        return None
+    
+
+    latest_version_tag = metadata.get('dist-tags', {}).get('latest')
+    if not latest_version_tag:
+        print(f"Ошибка: не удалось найти тег 'latest' для пакета {package_name}.", file=sys.stderr)
+        return None
+    
+    version_metadata = metadata.get('versions', {}).get(latest_version_tag)
+    if not version_metadata:
+        print(f"Ошибка: не удалось найти метаданные для версии {latest_version_tag}", file=sys.stderr)
+        return None
+    
+    dependencies = version_metadata.get('dependencies', {})
+    
+    return dependencies
+
+
 def main():
     
     if len(sys.argv) != 2:
@@ -75,11 +125,23 @@ def main():
 
     config_params = load_config(config_file_path)
 
-    print("---Настраиваемые параметры---")
-    for key, value in config_params.items():
-        print(f"{key}: {value} (тип: {type(value).__name__})")
-    print("-----------------------------")
+    package_name = config_params['package_name']
+    repo_url = config_params['repo_url']
 
+    print("---Сбор зависимостей для пакета---")
+
+    direct_dependencies = fetch_direct_dependencies(package_name, repo_url)
+
+    #Вывод прямых зависемостей
+    if direct_dependencies is not None:
+        if direct_dependencies:
+            print(f"\nПрямые зависимости пакета '{package_name}':")
+            for dep, version in direct_dependencies.items():
+                print(f" - {dep}: {version}")
+        else:
+            print(f"\nПакет '{package_name}' не имеет прямых зависимостей")
+    else:
+        print("\nСбор данных завершился ошибкой")
 
 if __name__ == "__main__":
     main()
