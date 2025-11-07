@@ -12,7 +12,8 @@ REQUIRED_PARAMS = { # Словарь, определяет ожидаемые п
     'repo_url': str,
     'test_mode': lambda x: x.lower() in ('true', '1', 't', 'y', 'yes'),
     'output_file': str,
-    'max_depth': int
+    'max_depth': int,
+    'target_package': str
 }
 
 def load_config(config_path):
@@ -108,6 +109,36 @@ def build_dependency_graph_bfs(package_name: str, get_deps_func, max_depth: int)
     bfs_recursive([package_name], 1)
     return graph
 
+def build_reverse_graph(graph: dict) -> dict:
+    reverse_graph = {pkg: [] for pkg in graph}
+    for pkg, deps in graph.items():
+        for dep in deps:
+            if dep not in reverse_graph:
+                reverse_graph[dep] = []
+            reverse_graph[dep].append(pkg)
+    return reverse_graph
+
+def get_reverse_dependencies(reverse_graph: dict, target_pkg: str, max_depth: int):
+    visited = set()
+    result = set()
+
+    def bfs_recursive(queue, depth):
+        if not queue or depth > max_depth:
+            return
+        next_queue = []
+        for pkg in queue:
+            if pkg in visited:
+                continue
+            visited.add(pkg)
+            for dep in reverse_graph.get(pkg, []):
+                if dep not in visited:
+                    result.add(dep)
+                    next_queue.append(dep)
+        bfs_recursive(next_queue, depth + 1)
+
+    bfs_recursive([target_pkg], 1)
+    return result
+
 
 def get_dependencies_func_builder(test_mode: bool, repo_url: str, test_file_path: Optional[str] = None):
     if test_mode:
@@ -183,29 +214,42 @@ def main():
     test_mode = config['test_mode']
     output_file = config['output_file']
     max_depth = config['max_depth']
+    target_package = config['target_package']
 
     print(f"---Построение графа зависимостей зависимостей для {package_name}---")
-
-    if test_mode:
-        print("Режим: тестовый")
-        test_file_path = repo_url
-    else:
-        print("Режим: онлайн")
-
-    get_deps_func = get_dependencies_func_builder(test_mode, repo_url, test_file_path if test_mode else None)
+    test_file_path = repo_url if test_mode else None
+    get_deps_func = get_dependencies_func_builder(test_mode, repo_url, test_file_path)
 
     graph = build_dependency_graph_bfs(package_name, get_deps_func, max_depth)
 
-    print("\n---Результат---")
+    print("\n---Граф зависимостей---")
     for pkg, deps in graph.items():
         print(f"{pkg} -> {', '.join(deps) if deps else 'нет зависимостей'}")
-    
+
     try:
         with open(output_file, 'w', encoding='utf-8') as f:
             json.dump(graph, f, ensure_ascii=False, indent=4)
         print(f"\nГраф зависимостей сохранён в {output_file}")
     except Exception as e:
         print(f"Ошибка при сохранении результата: {e}", file=sys.stderr)
+
+
+    reverse_graph = build_reverse_graph(graph)
+    reverse_deps = get_reverse_dependencies(reverse_graph, target_package, max_depth)
+
+    print(f"\n---Обратные зависимости для пакета '{target_package}'---")
+    if reverse_deps:
+        print(", ".join(sorted(reverse_deps)))
+    else:
+        print("нет обратных зависимостей")
+
+    reverse_file = f"reverse_{target_package}.json"
+    try:
+        with open(reverse_file, 'w', encoding='utf-8') as f:
+            json.dump({target_package: list(reverse_deps)}, f, ensure_ascii=False, indent=4)
+        print(f"\nОбратные зависимости сохранеры в {reverse_file}")
+    except Exception as e:
+        print(f"Ошибка при сохранении обратных зависимостей: {e}", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 package_name,A
 repo_url,test_repo.txt
 test_mode,True
-output_file,dependencies.json
+output_file,output_graph.json
 max_depth,3
+target_package,D
