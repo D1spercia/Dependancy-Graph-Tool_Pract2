@@ -7,7 +7,7 @@ import json
 from typing import Dict, Any, Optional
 
 # 1. Список ожидаемых параметров
-REQUIRED_PARAMS = {
+REQUIRED_PARAMS = { # Словарь, определяет ожидаемые параметры из конфига, а также их тип
     'package_name': str,
     'repo_url': str,
     'test_mode': lambda x: x.lower() in ('true', '1', 't', 'y', 'yes'),
@@ -32,18 +32,18 @@ def load_config(config_path):
 
             for row_index, row in enumerate(reader):
                 if not row:
-                    continue
+                    continue # Пропуск пустых строк
 
-                if len(row) < 2:
+                if len(row) < 2: # проверка формата: строка должна содержать как минимум ключ и значение
                     print(f"Ошибка: некорректный формат в строке {row_index+1} файла. Ожидалось 'ключ,значение'. Пропущена строка: {row}", file=sys.stderr)
                     continue
 
                 key = row[0].strip()
                 value_str = row[1].strip()
 
-                if key in REQUIRED_PARAMS:
+                if key in REQUIRED_PARAMS: # Проверяем, что ключ является ожидаемым параметром
                     try:
-                        config[key] = REQUIRED_PARAMS[key](value_str)
+                        config[key] = REQUIRED_PARAMS[key](value_str) # приведение значения к требуемому типу
                     except ValueError:
                         print(f"Ошибка: некорректное значение '{value_str}' для параметра '{key}'. Ожидается тип {REQUIRED_PARAMS[key].__name__}", file=sys.stderr)
                         sys.exit(1)
@@ -67,8 +67,58 @@ def load_config(config_path):
     return config
 
 
+def load_test_repo(file_path: str) -> Dict[str, list]:
+    if not os.path.exists(file_path):
+        print(f"Ошибка: тестовый файл '{file_path}' не найден.", file=sys.stderr)
+        sys.exit(1)
+    
+    graph = {}
+    with open(file_path, 'r', encoding='utf-8') as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            if ':' not in line:
+                print(f"Ошибка в строке: {line}. Ожидался формат 'A:B,C,D'", file=sys.stderr)
+                continue
+            pkg, deps = line.split(':', 1)
+            graph[pkg.strip()] = [d.strip() for d in deps.split(',') if d.strip()]
+        return graph
+    
+
+def build_dependency_graph_bfs(package_name: str, get_deps_func, max_depth: int):
+    visited = set()
+    graph = {}
+
+    def bfs_recursive(queue, depth):
+        if not queue or depth > max_depth:
+            return
+        next_queue = []
+        for pkg in queue:
+            if pkg in visited:
+                continue
+            visited.add(pkg)
+            deps = get_deps_func(pkg)
+            graph[pkg] = deps or []
+            for dep in graph[pkg]:
+                if dep not in visited:
+                    next_queue.append(dep)
+        bfs_recursive(next_queue, depth+1)
+
+    bfs_recursive([package_name], 1)
+    return graph
+
+
+def get_dependencies_func_builder(test_mode: bool, repo_url: str, test_file_path: Optional[str] = None):
+    if test_mode:
+        test_repo = load_test_repo(test_file_path)
+        return lambda pkg: test_repo.get(pkg, [])
+    else:
+        return lambda pkg: list((fetch_direct_dependencies(pkg, repo_url) or {}).keys())
+
 def fetch_direct_dependencies(package_name: str, repo_url: str) -> Optional[Dict[str, str]]:
     # Извлекает прямые зависимости npm-проекта
+    # Возвращает словарь зависимостей {имя: версия} или None
 
     # Формирование url для получения метаданных пакета
     if not repo_url.endswith('/'):
@@ -79,6 +129,7 @@ def fetch_direct_dependencies(package_name: str, repo_url: str) -> Optional[Dict
     print(f"Попытка извлечь данные по URL: {package_url}")
 
     try:
+        # HTTP запрос к репозиторию
         with urllib.request.urlopen(package_url) as response:
             if response.status != 200:
                 print(f"Ошибка HTTP: не удалось получить данные для пакета '{package_name}'. Статус: {response.status}", file=sys.stderr)
@@ -98,16 +149,21 @@ def fetch_direct_dependencies(package_name: str, repo_url: str) -> Optional[Dict
         return None
     
 
+    # Извлечение информации о зависимостях из полного JSON-ответа
+
+    # находим, какая версия помечена latest
     latest_version_tag = metadata.get('dist-tags', {}).get('latest')
     if not latest_version_tag:
         print(f"Ошибка: не удалось найти тег 'latest' для пакета {package_name}.", file=sys.stderr)
         return None
     
+    # извлекаем метаданные для latest версии
     version_metadata = metadata.get('versions', {}).get(latest_version_tag)
     if not version_metadata:
         print(f"Ошибка: не удалось найти метаданные для версии {latest_version_tag}", file=sys.stderr)
         return None
     
+    # извлекаем прямые зависимости (ключ 'dependencies')
     dependencies = version_metadata.get('dependencies', {})
     
     return dependencies
@@ -120,28 +176,37 @@ def main():
         sys.exit(1)
 
     config_file_path = sys.argv[1]
+    config = load_config(config_file_path)
 
-    print(f"Запуск чтения конфигурации из: {config_file_path}\n")
+    package_name = config['package_name']
+    repo_url = config['repo_url']
+    test_mode = config['test_mode']
+    output_file = config['output_file']
+    max_depth = config['max_depth']
 
-    config_params = load_config(config_file_path)
+    print(f"---Построение графа зависимостей зависимостей для {package_name}---")
 
-    package_name = config_params['package_name']
-    repo_url = config_params['repo_url']
-
-    print("---Сбор зависимостей для пакета---")
-
-    direct_dependencies = fetch_direct_dependencies(package_name, repo_url)
-
-    #Вывод прямых зависемостей
-    if direct_dependencies is not None:
-        if direct_dependencies:
-            print(f"\nПрямые зависимости пакета '{package_name}':")
-            for dep, version in direct_dependencies.items():
-                print(f" - {dep}: {version}")
-        else:
-            print(f"\nПакет '{package_name}' не имеет прямых зависимостей")
+    if test_mode:
+        print("Режим: тестовый")
+        test_file_path = repo_url
     else:
-        print("\nСбор данных завершился ошибкой")
+        print("Режим: онлайн")
+
+    get_deps_func = get_dependencies_func_builder(test_mode, repo_url, test_file_path if test_mode else None)
+
+    graph = build_dependency_graph_bfs(package_name, get_deps_func, max_depth)
+
+    print("\n---Результат---")
+    for pkg, deps in graph.items():
+        print(f"{pkg} -> {', '.join(deps) if deps else 'нет зависимостей'}")
+    
+    try:
+        with open(output_file, 'w', encoding='utf-8') as f:
+            json.dump(graph, f, ensure_ascii=False, indent=4)
+        print(f"\nГраф зависимостей сохранён в {output_file}")
+    except Exception as e:
+        print(f"Ошибка при сохранении результата: {e}", file=sys.stderr)
+
 
 if __name__ == "__main__":
     main()

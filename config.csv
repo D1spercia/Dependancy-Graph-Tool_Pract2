@@ -1,5 +1,5 @@
-package_name,axios
-repo_url,https://registry.npmjs.org/
-test_mode,False
-output_file,dependencies.png
+package_name,A
+repo_url,test_repo.txt
+test_mode,True
+output_file,dependencies.json
 max_depth,3
