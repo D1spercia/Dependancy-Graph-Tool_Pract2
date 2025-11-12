@@ -4,6 +4,7 @@ import os
 import urllib.request
 import urllib.error
 import json
+import subprocess
 from typing import Dict, Any, Optional
 
 # 1. Список ожидаемых параметров
@@ -200,8 +201,32 @@ def fetch_direct_dependencies(package_name: str, repo_url: str) -> Optional[Dict
     return dependencies
 
 
+def generate_mermaid(graph: dict) -> str:
+    lines = ["graph TD"]
+    for pkg, deps in graph.items():
+        if not deps:
+            lines.append(f"    {pkg}")
+        else:
+            for dep in deps:
+                lines.append(f"    {pkg} --> {dep}")
+    return "\n".join(lines)
+
+
+def save_mermaid_to_file(mermaid_text: str, filename: str):
+    with open(filename, 'w', encoding='utf-8') as f:
+        f.write(mermaid_text)
+
+def render_mermaid_to_png(mermaid_file: str, output_png: str):
+    try:
+        subprocess.run([r"C:\Users\bro\AppData\Roaming\npm\mmdc.cmd", "-i", mermaid_file, "-o", output_png], check=True)
+        print(f"PNG изображение сохранено: {output_png}")
+    except FileNotFoundError:
+        print("Ошибка: утилита mermaid-cli (mmdc) не установлена. Установить через:")
+        print("npm install -g @mermaid-js/mermaid-cli")
+    except subprocess.CalledProcessError as e:
+        print(f"Ошибка при генерации PNG: {e}")
+
 def main():
-    
     if len(sys.argv) != 2:
         print("Использование: python dependency_graph_tool.py <путь_к_config.csv>", file=sys.stderr)
         sys.exit(1)
@@ -218,38 +243,19 @@ def main():
 
     print(f"---Построение графа зависимостей зависимостей для {package_name}---")
     test_file_path = repo_url if test_mode else None
-    get_deps_func = get_dependencies_func_builder(test_mode, repo_url, test_file_path)
+    get_deps_func = (lambda pkg: load_test_repo(repo_url).get(pkg, [])) if test_mode else None
 
     graph = build_dependency_graph_bfs(package_name, get_deps_func, max_depth)
+    with open(output_file, 'w', encoding='utf-8') as f:
+        json.dump(graph, f, ensure_ascii=False, indent=4)
 
     print("\n---Граф зависимостей---")
-    for pkg, deps in graph.items():
-        print(f"{pkg} -> {', '.join(deps) if deps else 'нет зависимостей'}")
+    mermaid_text = generate_mermaid(graph)
+    mermaid_file = f"{package_name}_graph.mmd"
+    png_file = f"{package_name}_graph.png"
 
-    try:
-        with open(output_file, 'w', encoding='utf-8') as f:
-            json.dump(graph, f, ensure_ascii=False, indent=4)
-        print(f"\nГраф зависимостей сохранён в {output_file}")
-    except Exception as e:
-        print(f"Ошибка при сохранении результата: {e}", file=sys.stderr)
-
-
-    reverse_graph = build_reverse_graph(graph)
-    reverse_deps = get_reverse_dependencies(reverse_graph, target_package, max_depth)
-
-    print(f"\n---Обратные зависимости для пакета '{target_package}'---")
-    if reverse_deps:
-        print(", ".join(sorted(reverse_deps)))
-    else:
-        print("нет обратных зависимостей")
-
-    reverse_file = f"reverse_{target_package}.json"
-    try:
-        with open(reverse_file, 'w', encoding='utf-8') as f:
-            json.dump({target_package: list(reverse_deps)}, f, ensure_ascii=False, indent=4)
-        print(f"\nОбратные зависимости сохранеры в {reverse_file}")
-    except Exception as e:
-        print(f"Ошибка при сохранении обратных зависимостей: {e}", file=sys.stderr)
+    save_mermaid_to_file(mermaid_text, mermaid_file)
+    render_mermaid_to_png(mermaid_file, png_file)
 
 
 if __name__ == "__main__":
